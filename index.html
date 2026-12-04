@@ -3,119 +3,221 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Tiny 2.1 on v86 (FreeDOS)</title>
-  <style>
-    body {
-      margin: 0;
-      padding: 20px;
-      background: #111317;
-      color: #e6edf3;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 14px;
-    }
-    .toolbar {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-      flex-wrap: wrap;
-    }
-    button {
-      background: #238636;
-      color: #fff;
-      border: 1px solid #2ea043;
-      border-radius: 6px;
-      padding: 8px 14px;
-      font-family: inherit;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    button.secondary {
-      background: #21262d;
-      border-color: #30363d;
-    }
-    button:hover { opacity: 0.9; }
-    #screen_container {
-      border: 2px solid #30363d;
-      border-radius: 6px;
-      background: #000;
-      padding: 4px;
-    }
-    #screen_container div {
-      white-space: pre;
-      font: 14px monospace;
-      line-height: 14px;
-    }
-    .hint {
-      font-size: 12px;
-      color: #8b949e;
-      text-align: center;
-    }
-  </style>
-  <script src="v86/libv86.js"></script>
+  <meta name="description" content="Tiny 2.1 A/B lab: the DOS transformer and its #![no_std] Rust/Wasm port, side by side with live accuracy, throughput and timing metrics." />
+  <link rel="canonical" href="https://tiny.livive.net/" />
+  <title>Tiny 2.1 · A/B Lab (DOS vs Rust)</title>
+  <link rel="stylesheet" href="ab.css" />
 </head>
 <body>
-  <div class="toolbar">
-    <strong>Tiny 2.1 (MS-DOS Transformer) on v86</strong>
-    <button id="run_tiny">Run B:\TINY.EXE</button>
-    <button id="run_demo">Run TINY /DEMO</button>
-    <button id="restart" class="secondary">Restart VM</button>
-    <a href="jsdos.html" style="color:#58a6ff;font-size:13px;text-decoration:none;">Try js-dos version &rarr;</a>
-    <span id="audio_status" style="font-size:12px;color:#8b949e;">Audio: suspended (click anywhere)</span>
-  </div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>TINY 2.1</strong>
+      <span class="sep">/</span>
+      <span class="muted">A/B LAB</span>
+    </div>
+    <nav>
+      <a href="dos.html">← DOS demo</a>
+      <a href="jsdos.html">js-dos</a>
+      <a href="README.md">about</a>
+    </nav>
+  </header>
 
-  <div id="screen_container">
-    <div style="white-space: pre; font: 14px monospace; line-height: 14px"></div>
-    <canvas style="display: none"></canvas>
-  </div>
+  <main>
+    <section class="intro">
+      <div>
+        <h1>Same 367K-parameter model. Two runtimes.</h1>
+        <p>
+          The left pane boots <strong>TINY.EXE 0 /P</strong> under FreeDOS in v86.
+          The right pane runs the <strong>#![no_std] Rust</strong> port compiled to
+          WebAssembly. Both are in greedy mode (creativity 0), so answers should match.
+          An external scenario driver feeds the same prompt to both and records
+          wall time, time-to-first-token, letters/tokens per second and answer accuracy.
+        </p>
+      </div>
+      <div class="legend">
+        <span><i class="sw dos"></i> DOS 16-bit</span>
+        <span><i class="sw rust"></i> Rust wasm32</span>
+        <span><i class="sw ext"></i> external harness</span>
+      </div>
+    </section>
 
-  <div class="hint">
-    Click inside the screen to focus keyboard &amp; unlock audio. <code>B:\TINY.EXE</code> auto-starts on boot. From the DOS prompt, you can also click <strong>Run B:\TINY.EXE</strong> or <strong>Run TINY /DEMO</strong>.
-  </div>
+    <section class="controls" aria-label="Scenario controls">
+      <label class="field">
+        <span>Scenario</span>
+        <select id="scenario"></select>
+      </label>
+      <label class="field grow">
+        <span>Prompt (editable, sent to both)</span>
+        <input id="prompt" type="text" maxlength="96" spellcheck="false" />
+      </label>
+      <div class="buttons">
+        <button id="run" class="primary" type="button">▶ Run A/B</button>
+        <button id="run-all" type="button">⏩ Run all</button>
+        <button id="reset" type="button">↺ Reset</button>
+        <button id="export" type="button" disabled>⇩ CSV</button>
+      </div>
+      <div class="statusline">
+        <span id="status" class="status">booting…</span>
+        <span id="progress" class="progress"></span>
+      </div>
+    </section>
 
-  <script>
-    const emulator = new V86({
-      wasm_path: "v86/v86.wasm",
-      memory_size: 16 * 1024 * 1024,
-      vga_memory_size: 2 * 1024 * 1024,
-      screen_container: document.getElementById("screen_container"),
-      bios: { url: "v86/seabios.bin" },
-      vga_bios: { url: "v86/vgabios.bin" },
-      fda: { url: "v86/freedos722.img" },
-      fdb: { url: "v86/tiny21.img" },
-      autostart: true,
-    });
+    <section class="arena">
+      <article class="pane dos-pane">
+        <header class="pane-head">
+          <div>
+            <span class="tag">A</span>
+            <strong>DOS · TINY 0 /P</strong>
+            <span class="sub">FreeDOS + v86 · 16-bit real mode</span>
+          </div>
+          <div class="pane-right">
+            <span id="dos-state" class="state boot">boot</span>
+            <button id="dos-restart" class="mini" type="button" title="Restart the DOS VM">↻</button>
+          </div>
+        </header>
+        <div class="sm-strip dos-strip" aria-label="DOS boot chain">
+          <span class="done">BIOS</span><i>›</i>
+          <span class="done">FREEDOS</span><i>›</i>
+          <span class="done">TINY 0 /P</span><i>›</i>
+          <span class="active" id="dos-strip-state">BOOT</span>
+        </div>
+        <div class="dos-screen-frame">
+          <div id="screen_container">
+            <div style="white-space: pre; font: 13px/13px ui-monospace, monospace;"></div>
+            <canvas style="display: none"></canvas>
+          </div>
+        </div>
+        <div class="metrics" id="dos-metrics">
+          <div class="metric"><span>wall</span><b id="dos-wall">—</b></div>
+          <div class="metric"><span>letters</span><b id="dos-letters">—</b></div>
+          <div class="metric"><span>DOS l/s</span><b id="dos-lps">—</b></div>
+          <div class="metric"><span>harness l/s</span><b id="dos-hlps">—</b></div>
+          <div class="metric"><span>first letter</span><b id="dos-ttft">—</b></div>
+        </div>
+        <div class="answer" id="dos-answer"><span class="empty">waiting for the VM to reach the plain-text prompt…</span></div>
+      </article>
 
-    function unlockAudio() {
-      const ctx = emulator.speaker_adapter && emulator.speaker_adapter.audio_context;
-      if (!ctx) return;
-      if (ctx.state === "suspended") {
-        ctx.resume().then(() => {
-          document.getElementById("audio_status").textContent = "Audio: " + ctx.state;
-        });
-      } else {
-        document.getElementById("audio_status").textContent = "Audio: " + ctx.state;
-      }
-    }
+      <article class="pane rust-pane">
+        <header class="pane-head">
+          <div>
+            <span class="tag">B</span>
+            <strong>RUST · tiny-wasm</strong>
+            <span class="sub">#![no_std] · wasm32-unknown-unknown</span>
+          </div>
+          <span id="rust-state" class="state boot">boot</span>
+        </header>
+        <div class="sm-strip" aria-label="Rust state machine">
+          <span data-sm="0">BOOT</span><i>›</i>
+          <span data-sm="1">LOADING</span><i>›</i>
+          <span data-sm="2">READY</span><i>›</i>
+          <span data-sm="3">THINKING</span><i>›</i>
+          <span data-sm="4">STREAMING</span><i>›</i>
+          <span data-sm="5">DONE</span>
+        </div>
+        <div class="rust-screen-frame">
+          <div class="term" id="rust-term">
+            <div class="term-line muted">tiny-wasm state machine: boot → loading → ready</div>
+          </div>
+          <div class="inputline">
+            <span class="caret">&gt;</span>
+            <span id="rust-input" class="ghost">scenario prompt appears here</span>
+            <span class="cursor"></span>
+          </div>
+        </div>
+        <div class="metrics" id="rust-metrics">
+          <div class="metric"><span>prompt</span><b id="rust-prompt-ms">—</b></div>
+          <div class="metric"><span>decode</span><b id="rust-decode-ms">—</b></div>
+          <div class="metric"><span>tokens</span><b id="rust-tokens">—</b></div>
+          <div class="metric"><span>tok/s total</span><b id="rust-tps">—</b></div>
+          <div class="metric"><span>first token</span><b id="rust-ttft">—</b></div>
+        </div>
+        <div class="layers" aria-label="Rust layer activity">
+          <div class="layer"><span>L0</span><i><b id="layer-0"></b></i></div>
+          <div class="layer"><span>L1</span><i><b id="layer-1"></b></i></div>
+          <div class="layer"><span>L2</span><i><b id="layer-2"></b></i></div>
+          <div class="layer"><span>L3</span><i><b id="layer-3"></b></i></div>
+          <div class="conf">confidence <b id="rust-conf">—</b></div>
+        </div>
+        <div class="answer" id="rust-answer"><span class="empty">waiting for wasm…</span></div>
+      </article>
+    </section>
 
-    window.addEventListener("pointerdown", unlockAudio);
-    window.addEventListener("keydown", unlockAudio);
+    <section class="verdict" id="verdict">
+      <div class="verdict-title">A/B verdict</div>
+      <div class="verdict-body" id="verdict-body">Run a scenario to compare the two runtimes.</div>
+      <div class="verdict-stats" id="verdict-stats"></div>
+    </section>
 
-    document.getElementById("run_tiny").addEventListener("click", () => {
-      unlockAudio();
-      emulator.keyboard_send_text("b:\ntiny\n");
-    });
+    <section class="charts" id="charts" hidden>
+      <div class="charts-head">
+        <div>
+          <h2>Visualizations</h2>
+          <p class="muted">
+            Derived from the current ledger. Speedup uses Rust total tok/s (prompt + decode)
+            divided by DOS letters/s from Tiny's own clock. Time uses a log scale because the
+            two runtimes are three orders of magnitude apart.
+          </p>
+        </div>
+        <div class="charts-stat" id="charts-stat"></div>
+      </div>
+      <div class="chart-grid">
+        <article class="chart-card half">
+          <header>
+            <span>Speedup by scenario</span>
+            <b id="chart-speedup-note">—</b>
+          </header>
+          <div class="chart-box tall"><canvas id="chart-speedup"></canvas></div>
+        </article>
+        <article class="chart-card half">
+          <header>
+            <span>Throughput vs answer length</span>
+            <b id="chart-rate-note">dual axes</b>
+          </header>
+          <div class="chart-box tall"><canvas id="chart-rate"></canvas></div>
+        </article>
+        <article class="chart-card wide">
+          <header>
+            <span>Engine time per answer</span>
+            <b>log scale · Rust total vs DOS internal</b>
+          </header>
+          <div class="chart-box tall"><canvas id="chart-time"></canvas></div>
+        </article>
+      </div>
+    </section>
 
-    document.getElementById("run_demo").addEventListener("click", () => {
-      unlockAudio();
-      emulator.keyboard_send_text("b:\ntiny /demo\n");
-    });
+    <section class="results">
+      <div class="results-head">
+        <h2>Scenario ledger</h2>
+        <span id="results-summary" class="muted">no runs yet</span>
+      </div>
+      <div class="table-wrap">
+        <table id="results-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>scenario</th>
+              <th>DOS answer</th>
+              <th>Rust answer</th>
+              <th>expected</th>
+              <th>DOS l/s</th>
+              <th>Rust tok/s</th>
+              <th>verdict</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
 
-    document.getElementById("restart").addEventListener("click", () => {
-      emulator.restart();
-    });
-  </script>
+    <details class="logbox">
+      <summary>harness log</summary>
+      <pre id="log"></pre>
+    </details>
+  </main>
+
+  <script src="v86/libv86.js"></script>
+  <script src="vendor/chart.umd.min.js"></script>
+  <script src="ab.js"></script>
 </body>
 </html>
