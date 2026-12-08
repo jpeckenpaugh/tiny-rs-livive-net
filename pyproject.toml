@@ -1,0 +1,21 @@
+[project]
+name = "tiny-rs-livive-net"
+version = "0.1.0"
+description = "TINY 2.1 — a transformer for DOS and Rust/WASM A/B lab"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+training = [
+    "numpy>=1.26",
+    "torch>=2.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

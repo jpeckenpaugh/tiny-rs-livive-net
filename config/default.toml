@@ -1,0 +1,9 @@
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[assets]
+wasm_path = "tiny.wasm"
+scenarios_path = "scenarios.json"
+freedos_plain_image = "v86/freedos722-tiny-p.img"
+freedos_base_image = "v86/freedos722.img"
