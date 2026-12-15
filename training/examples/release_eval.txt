@@ -1,0 +1,18 @@
+# Release-model evaluation and re-export (NOT the demo run).
+# Recorded 2026-12-14 in a fresh `git archive 6feb2f9e8ea0fd2ccd4016da2aff2304e7fd429c`
+# checkout after `uv sync --frozen --extra training`
+# (torch 2.15.0, numpy 2.5.5, Python 3.12.15, macOS arm64, CPU).
+# The 780 held-out questions come from training/train2.py eval_set()
+# (seed 123, deterministic): 120 fact test_q + 60 for each of 11 generator kinds.
+
+$ python3 train2.py eval tiny2.pt 0
+eval (float) 61.5%  facts 29%  tables 76%  landlocked 46%  borders 28%  reverse 71%  reverse2 91%  yesno 65%  combo 56%  numbers 71%  numbers2 65%  letters 80%  unknown 88%
+eval (8-bit) 61.3%  facts 28%  tables 76%  landlocked 46%  borders 26%  reverse 70%  reverse2 90%  yesno 68%  combo 58%  numbers 71%  numbers2 65%  letters 80%  unknown 86%
+
+$ python3 train2.py eval ../dos/TINY.BIN 0
+eval (8-bit) 61.3%  facts 28%  tables 76%  landlocked 46%  borders 26%  reverse 70%  reverse2 90%  yesno 68%  combo 58%  numbers 71%  numbers2 65%  letters 80%  unknown 86%
+
+$ python3 train2.py export tiny2.pt reexport.BIN
+wrote 381808 bytes
+4b603237070ad9084433537bf8d6c7470d0fc583e6a4f1f03c00cd17264e7095  reexport.BIN
+4b603237070ad9084433537bf8d6c7470d0fc583e6a4f1f03c00cd17264e7095  ../dos/TINY.BIN

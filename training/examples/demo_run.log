@@ -1,0 +1,35 @@
+# Short seeded CPU demo run — NOT the release model.
+# Recorded 2026-12-14 in a fresh `git archive 6feb2f9e8ea0fd2ccd4016da2aff2304e7fd429c`
+# checkout after `uv sync --frozen --extra training` (torch 2.15.0, numpy 2.5.5,
+# Python 3.12.15, macOS arm64, CPU). Only the two eval summary lines are kept;
+# the 25 misclassified examples printed by `show=25` are omitted (after 32 steps
+# from random init the model answers with an empty string).
+
+$ python3 train2.py train 0 demo.pt --samples 2048 --bs 64 --lr 4e-3 --seed 1234
+model D=96 L=4 H=4 HID=256 parameters 366528 device cpu bs 64 seed 1234
+pregen 2048 samples on cpu in 1.0s
+saved demo.pt steps 32 time 3s
+eval (float) 0.0%  facts 0%  tables 0%  landlocked 0%  borders 0%  reverse 0%  reverse2 0%  yesno 0%  combo 0%  numbers 0%  numbers2 0%  letters 0%  unknown 0%
+eval (8-bit) 0.0%  facts 0%  tables 0%  landlocked 0%  borders 0%  reverse 0%  reverse2 0%  yesno 0%  combo 0%  numbers 0%  numbers2 0%  letters 0%  unknown 0%
+
+# Whole command wall time (includes pre-generation, training and both evals):
+real 41.45
+user 61.50
+sys 3.53
+
+$ python3 train2.py export demo.pt demo.BIN
+wrote 381808 bytes
+
+$ python3 train2.py eval demo.BIN 0
+eval (8-bit) 0.0%  facts 0%  tables 0%  landlocked 0%  borders 0%  reverse 0%  reverse2 0%  yesno 0%  combo 0%  numbers 0%  numbers2 0%  letters 0%  unknown 0%
+
+# Determinism: the same command was run a second time in the same fresh
+# checkout (demo.pt -> demo2.pt). Both runs printed seed 1234 and steps 32,
+# and the exported BIN files are byte-identical:
+sha256 197f68b8b246871fe878af0307d222ef0ad55c26f354ca476308acffe465a49b  demo.BIN
+sha256 197f68b8b246871fe878af0307d222ef0ad55c26f354ca476308acffe465a49b  demo2.BIN
+# The .pt archives differ in file bytes only in torch.save serialisation
+# metadata; torch.load reports all state_dict tensors equal:
+sha256 877b4743bb861c8f6e795f637d9c5bcbfdb7f21e87c6f31fe53fa20bf98630d8  demo.pt
+sha256 c550c1f06ff62bb80477f59967da9236def8154a7399a397d57228834ee7b161  demo2.pt
+all tensors equal: True

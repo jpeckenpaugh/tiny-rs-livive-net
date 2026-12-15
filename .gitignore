@@ -3,3 +3,5 @@ __pycache__/
 .pytest_cache/
 .venv/
 .DS_Store
+training/examples/*.pt
+training/examples/*.BIN
