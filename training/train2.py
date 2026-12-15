@@ -1,9 +1,14 @@
 """Train TINY version 2.
 
   python3 -I train2.py bench                       speed test of model sizes
-  python3 -I train2.py train MINUTES OUT.pt [--from TINY.BIN]
-  python3 -I train2.py eval  MODEL.pt|TINY.BIN     score on held-back questions
+  python3 -I train2.py train MINUTES OUT.pt [--from TINY.BIN | --resume CKPT.pt]
+  python3 -I train2.py eval  MODEL.pt|TINY.BIN [SHOW]  score on held-back questions
   python3 -I train2.py export MODEL.pt TINY.BIN    write the DOS weight file
+
+A reproducible run is a fixed number of samples with a seed (the time-based
+MINUTES mode still stops on the wall clock, so its step count varies):
+
+  python3 -I train2.py train 0 out.pt --samples 2048 --bs 64 --lr 4e-3 --seed 0
 
 The model reads and writes one letter at a time (ASCII 32..126 plus newline)."""
 import sys, os, time, math, random, struct, re, collections, multiprocessing
@@ -115,6 +120,52 @@ def load_old_bin(path, D=96, L=3, HID=192):
             blk.f2.weight.copy_(table(D, HID))
         m.nf.g.copy_(gains())
     assert off[0] == len(b), 'size mismatch'
+    return m
+
+
+# ---------------------------------------------------------------- TNY2 weight file
+def load_tny2_bin(path):
+    """Read a version-2 weight file (the format written by export()) into a model.
+
+    TNY2 is what TINY.EXE and tiny.wasm load, so the returned model carries the
+    8-bit quantised weights rather than the full-precision .pt values."""
+    b = open(path, 'rb').read()
+    if b[:4] != b'TNY2':
+        raise ValueError('%s: not a TNY2 weight file' % path)
+    D, L, H, HID = struct.unpack_from('<4h', b, 4)
+    off = [12]
+
+    def table(r, c):
+        # Each row is stored as a float32 scale followed by c int8 weights.
+        stride = 4 + c
+        base = off[0]
+        out = np.empty((r, c), dtype=np.float32)
+        for i in range(r):
+            pos = base + i * stride
+            s = np.float32(struct.unpack_from('<f', b, pos)[0])
+            row = np.frombuffer(b, np.int8, c, pos + 4).astype(np.float32)
+            out[i] = row * s
+        off[0] = base + r * stride
+        return torch.tensor(out)
+
+    def gains():
+        g = np.frombuffer(b, '<f4', D, off[0]).copy()
+        off[0] += 4 * D
+        return torch.tensor(g)
+
+    m = Model(Cfg(D, L, H, HID))
+    with torch.no_grad():
+        m.emb.weight.copy_(table(VOCAB, D))
+        m.pos.weight.copy_(table(CTX, D))
+        for blk in m.blocks:
+            blk.n1.g.copy_(gains())
+            for lin in (blk.q, blk.k, blk.v, blk.o):
+                lin.weight.copy_(table(D, D))
+            blk.n2.g.copy_(gains())
+            blk.f1.weight.copy_(table(HID, D))
+            blk.f2.weight.copy_(table(D, HID))
+        m.nf.g.copy_(gains())
+    assert off[0] == len(b), 'size mismatch in %s' % path
     return m
 
 
@@ -323,10 +374,17 @@ def quantized_copy(model):
     return m
 
 
+def is_v2_bin(path):
+    with open(path, 'rb') as f:
+        return f.read(4) == b'TNY2'
+
+
 def load_model(path):
     if path.upper().endswith('.BIN'):
+        if is_v2_bin(path):
+            return load_tny2_bin(path)
         return load_old_bin(path)
-    ck = torch.load(path, map_location='cpu')
+    ck = torch.load(path, map_location='cpu', weights_only=True)
     m = Model(Cfg(**ck['cfg']))
     m.load_state_dict(ck['sd'])
     return m
@@ -352,11 +410,13 @@ def _gen_chunk(args):
     return x, m
 
 
-def pregen_dataset(n_samples, device):
+def pregen_dataset(n_samples, device, seed=0):
     t0 = time.time()
     workers = min(8, os.cpu_count() or 1)
     chunk = max(1, (n_samples + workers - 1) // workers)
-    tasks = [(int(time.time() * 1000) + i, min(chunk, n_samples - i * chunk))
+    # Chunk seeds depend only on `seed`, not on the wall clock, so the same
+    # seed rebuilds the same training set.
+    tasks = [(seed * 1000003 + i, min(chunk, n_samples - i * chunk))
              for i in range(workers) if n_samples - i * chunk > 0]
     with multiprocessing.Pool(len(tasks)) as pool:
         parts = pool.map(_gen_chunk, tasks)
@@ -367,11 +427,15 @@ def pregen_dataset(n_samples, device):
 
 
 def train(minutes, out, start=None, cfg=Cfg(), peak=2e-3, bs=64, log_every=200, resume=None,
-          decay_frac=None, eval_every=0, pregen=0, samples=0):
+          decay_frac=None, eval_every=0, pregen=0, samples=0, seed=0):
     """decay_frac=None: cosine schedule. decay_frac=f: constant LR, then a linear
-    decay to zero over the last fraction f of the time (lets us stop and polish)."""
-    torch.manual_seed(0)
-    rng = random.Random(int(time.time()))
+    decay to zero over the last fraction f of the time (lets us stop and polish).
+
+    `seed` drives weight init, batch sampling, pre-generated data and shuffling.
+    Together with --samples (a fixed number of training examples) a run is
+    repeatable; the MINUTES loop stops on elapsed wall time and is not."""
+    torch.manual_seed(seed)
+    rng = random.Random(seed)
     if resume:
         model = load_model(resume)
     else:
@@ -381,9 +445,10 @@ def train(minutes, out, start=None, cfg=Cfg(), peak=2e-3, bs=64, log_every=200, 
     if device.type == 'cuda':
         torch.set_float32_matmul_precision('high')
     model = model.to(device)
-    print('model', cfg, 'parameters', sum(p.numel() for p in model.parameters()), 'device', device, 'bs', bs, flush=True)
+    print('model', cfg, 'parameters', sum(p.numel() for p in model.parameters()),
+          'device', device, 'bs', bs, 'seed', seed, flush=True)
     n_pre = samples if samples > 0 else pregen
-    X_pre, M_pre = pregen_dataset(n_pre, device) if n_pre > 0 else (None, None)
+    X_pre, M_pre = pregen_dataset(n_pre, device, seed) if n_pre > 0 else (None, None)
     perm = torch.randperm(len(X_pre), device=device) if samples > 0 else None
     total_steps = (len(X_pre) // bs) if samples > 0 else 0
     decay = [p for p in model.parameters() if p.dim() == 2]
@@ -459,6 +524,7 @@ if __name__ == '__main__':
                   bs=int(arg('--bs', 64)),
                   pregen=int(arg('--pregen', 0)),
                   samples=int(arg('--samples', 0)),
+                  seed=int(arg('--seed', 0)),
                   decay_frac=float(arg('--decay')) if arg('--decay') else None,
                   eval_every=float(arg('--eval-every', 0)))
         tot, line = evaluate(m, show=0)
@@ -466,8 +532,19 @@ if __name__ == '__main__':
         tot, line = evaluate(quantized_copy(m), show=25)
         print('eval (8-bit) %.1f%%  %s' % (100 * tot, line))
     elif cmd == 'eval':
-        m = load_model(sys.argv[2])
-        tot, line = evaluate(m, show=int(sys.argv[3]) if len(sys.argv) > 3 else 20)
-        print('eval %.1f%%  %s' % (100 * tot, line))
+        path = sys.argv[2]
+        show = int(sys.argv[3]) if len(sys.argv) > 3 else 20
+        m = load_model(path)
+        if path.upper().endswith('.BIN'):
+            # TNY2 and v1 BINs already hold the quantised weights TINY.EXE reads.
+            tot, line = evaluate(m, show=show)
+            print('eval (8-bit) %.1f%%  %s' % (100 * tot, line))
+        else:
+            # A .pt checkpoint is full precision; also report the exported
+            # (8-bit) score, which is what TINY.EXE / tiny.wasm actually run.
+            tot, line = evaluate(m, show=0)
+            print('eval (float) %.1f%%  %s' % (100 * tot, line))
+            tot, line = evaluate(quantized_copy(m), show=show)
+            print('eval (8-bit) %.1f%%  %s' % (100 * tot, line))
     elif cmd == 'export':
         print('wrote', export(load_model(sys.argv[2]), sys.argv[3]), 'bytes')

@@ -11,6 +11,10 @@ training = [
     "numpy>=1.26",
     "torch>=2.2",
 ]
+# Only NumPy: used by tools/parity.py (reference TNY2 reader); CPU-only and small.
+parity = [
+    "numpy>=1.26",
+]
 
 [dependency-groups]
 dev = [

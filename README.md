@@ -39,14 +39,22 @@ latency, and throughput.
 - **Live charts and CSV export.** Chart.js views for per-scenario speedup,
   throughput vs. answer length, and engine time; results export as CSV.
 - **Full training kit.** Facts, a phrasing generator, and PyTorch train/eval/export
-  scripts; the checked-in `training/tiny2.pt` re-exports the released `TINY.BIN`.
-  The model scored 61% on 780 unseen test questions.
+  scripts; the checked-in `training/tiny2.pt` re-exports the released `TINY.BIN`
+  byte for byte. The model scored 61.5% (float) / 61.3% (8-bit) on 780 unseen
+  test questions; a short seeded CPU demo lives in `training/examples/`.
+- **Headless parity check.** `tools/parity.py` reads the TNY2 weights with
+  NumPy, runs the 22 prompts through `tiny.wasm` under Node, and compares greedy
+  token IDs with the reference (CI job `parity`, no browser or network).
 
 ## Quick start
 
 ```sh
-# Repository checks: pages, wasm header, scenarios, config
+# Repository checks: pages, wasm header, scenarios, config, vendored hashes
 uv run pytest
+
+# Headless reference vs Wasm token-ID parity (needs Node 20+; only NumPy)
+uv sync --frozen --extra parity
+uv run --frozen --extra parity python tools/parity.py
 
 # Serve the A/B lab at http://localhost:8080
 python3 -m http.server 8080
@@ -62,14 +70,26 @@ on a DOS machine, then:
 C:\TINY> TINY
 ```
 
-Continue training and export a new network:
+Evaluate or continue training and export a new network (PyTorch is in the
+`training` extra, pinned in `uv.lock`):
 
 ```sh
+uv sync --frozen --extra training        # numpy + torch, installs once
 cd training
-python3 gen2.py                 # show sample generated questions
-python3 train2.py eval tiny2.pt
-python3 train2.py export tiny2.pt TINY.BIN
+python3 gen2.py                          # show sample generated questions
+python3 train2.py eval tiny2.pt          # release model: float 61.5%, 8-bit 61.3%
+python3 train2.py eval ../dos/TINY.BIN   # the TNY2 file DOS/Wasm load: 8-bit
+python3 train2.py export tiny2.pt TINY.BIN   # byte-identical to dos/TINY.BIN
+
+# Short reproducible CPU example (demo model, not the release model):
+python3 train2.py train 0 demo.pt --samples 2048 --bs 64 --lr 4e-3 --seed 0
+python3 train2.py export demo.pt TINY_DEMO.BIN
+python3 train2.py eval TINY_DEMO.BIN
 ```
+
+The recorded demo run and release-model eval are in
+[training/examples/](training/examples/). The 15M-sample GPU run is the
+[Colab notebook](training/train_colab.ipynb); it is not executed in CI.
 
 ## Documentation
 
@@ -77,7 +97,9 @@ python3 train2.py export tiny2.pt TINY.BIN
 | --- | --- |
 | [Details](docs/DETAILS.md) | browser pages, DOS setup, A/B lab architecture, build inputs |
 | [DOS program](dos/README.TXT) | keys, options, memory, sound, and Turbo C rebuild |
-| [Training kit](training/TRAINING.TXT) | fact formats, generator, training/eval/export workflow |
+| [Training kit](training/TRAINING.TXT) | fact formats, generator, training/eval/export workflow, seeding |
+| [Training examples](training/examples/README.md) | recorded short demo run and release-model evaluation |
+| [Vendoring](docs/VENDORING.md) | upstream URLs, hashes, local-modification status, Wasm provenance |
 | [Data licences](DATA_LICENSES.md) | ODbL and CC BY-SA attribution for derived datasets |
 | [License](LICENSE) | MIT terms for the code |
 
@@ -93,13 +115,18 @@ scenarios.json  22-prompt benchmark with acceptable answers
 config/         server and asset paths
 dos/            TINY.C, TINY.EXE, TINY.BIN, Turbo C build files
 training/       facts, generator, PyTorch kit, tiny2.pt
-v86/            FreeDOS boot images and v86 runtime
+v86/            FreeDOS boot images and v86 runtime (upstream unpinned; see docs/VENDORING.md)
 vendor/         Chart.js 4.4.7 (MIT)
-docs/           detailed documentation and Livive banner
+docs/           detailed documentation, vendoring record, and Livive banner
 docker/         static-site container
-tests/          pytest checks for pages, assets, and config
-tools/          plain-text FreeDOS image builder
+tests/          pytest checks for pages, assets, config, and vendored hashes
+tools/          plain-text FreeDOS image builder and the parity harness (parity.py, parity-wasm.mjs)
 ```
+
+The Rust/Wasm port's source (`tiny-core`, `tiny-wasm`) is **not in this
+repository and not publicly linked**; `tiny.wasm` is a hash-pinned binary that
+embeds `dos/TINY.BIN` byte for byte. See [Vendoring](docs/VENDORING.md) for
+what is and is not reproducible.
 
 ## License
 

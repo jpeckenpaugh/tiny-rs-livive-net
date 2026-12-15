@@ -10,9 +10,45 @@ train2.py       PyTorch training, evaluation and export to TINY.BIN
 geo2.py, extra_facts.py   rebuild geography/element tables from the public
                 mledoze/countries and Periodic-Table-JSON datasets (GitHub)
 tiny2.pt        the trained network (same as TINY.BIN, full precision)
+examples/       outputs of the short demo run and the release-model eval
 
-Continue training and export (needs Python 3 and PyTorch, CPU is fine):
-  python3 train2.py train 60 more.pt --resume tiny2.pt --lr 5e-4 --decay 0.3 --eval-every 20
+Needs Python 3, NumPy and PyTorch (CPU is fine); both are in the `training`
+extra of the lockfile. From the repository root:
+
+  uv sync --frozen --extra training
+  cd training
+
+Evaluate and re-export the released model:
+
+  python3 train2.py eval tiny2.pt            # prints float AND 8-bit scores
+  python3 train2.py export tiny2.pt TINY.BIN # writes the TNY2 weight file
+  shasum -a 256 TINY.BIN ../dos/TINY.BIN     # identical (4b603237...7095)
+  python3 train2.py eval ../dos/TINY.BIN     # TNY2 file: 8-bit score only
+
+`eval` accepts both `.pt` checkpoints and TNY2/v1 `.BIN` files. A `.pt` is full
+precision, so eval reports (float) and (8-bit) lines; `quantized_copy` rounds
+weights exactly as export() does. A `.BIN` already holds the 8-bit weights that
+TINY.EXE and tiny.wasm load, so it reports only the (8-bit) line. Those two
+scores differ (release model: 61.5% float, 61.3% 8-bit); compare DOS/Wasm output
+against the 8-bit number.
+
+A short, reproducible CPU run (fixed sample count + seed):
+
+  python3 train2.py train 0 demo.pt --samples 2048 --bs 64 --lr 4e-3 --seed 0
+  python3 train2.py eval demo.pt
+  python3 train2.py export demo.pt TINY_DEMO.BIN
+  python3 train2.py eval TINY_DEMO.BIN
+
+`--seed` controls weight init, batch sampling, pre-generated data and shuffling;
+the seed is printed on the `model ...` line. With `--samples N` and `--bs B` the
+run does exactly N // B steps, so the same inputs rebuild the same exported BIN
+(the `.pt` archive bytes can differ in serialisation metadata only). Keep this
+demo separate from the release model: a few dozen steps from random init scores
+near 0% on the 780 held-out questions. `training/examples/` has the recorded run.
+
+Continue the released model (wall-clock training; not step-reproducible):
+
+  python3 train2.py train 60 more.pt --resume tiny2.pt --seed 0 --lr 5e-4 --decay 0.3 --eval-every 20
   python3 train2.py eval more.pt
   python3 train2.py export more.pt TINY.BIN
 The same TINY.EXE reads the new TINY.BIN.
@@ -22,3 +58,10 @@ How TINY 2 was trained: started from the version 1 network (grown from 3 to
 15 minutes more, then 150 minutes and another 180 minutes on the full data
 set (about 15 million examples in all), on 2 CPU cores.
 Score on 780 unseen test questions: 61% (version 1: 6%).
+
+Weight file formats:
+  TNY2  "TNY2" header, D/L/H/HID int16, then for each table one float32 scale
+        per row followed by that row's int8 weights; norm gains are float32.
+        This is the format TINY.C and tiny.wasm load, and what export() writes.
+  v1    older 3-layer format with one scale per whole table. Only train2.py
+        eval still reads it; TINY.C rejects anything without a TNY2 header.
